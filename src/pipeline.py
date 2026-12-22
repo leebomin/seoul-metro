@@ -1,0 +1,176 @@
+"""설정 파일 하나로 CSV를 정제해 SQLite에 넣는다. 비개발자가 YAML만 고쳐 쓰는 것이 목적."""
+from __future__ import annotations
+
+import sqlite3
+from contextlib import closing
+from pathlib import Path
+from typing import Literal
+
+import pandas as pd
+import yaml
+from pydantic import BaseModel, model_validator
+
+CastType = Literal["int", "float", "str", "date"]
+
+
+class Step(BaseModel):
+    select: list[str] | None = None
+    filter: str | None = None
+    cast: dict[str, CastType] | None = None
+
+    @model_validator(mode="after")
+    def exactly_one(self):
+        used = [k for k in ("select", "filter", "cast") if getattr(self, k) is not None]
+        if len(used) != 1:
+            raise ValueError(
+                f"단계 하나에는 select, filter, cast 중 하나만 적습니다. 지금 적힌 것: {used or '없음'}"
+            )
+        return self
+
+    @property
+    def kind(self) -> str:
+        return next(k for k in ("select", "filter", "cast") if getattr(self, k) is not None)
+
+    def columns_used(self) -> list[str]:
+        if self.select is not None:
+            return list(self.select)
+        if self.cast is not None:
+            return list(self.cast)
+        return []
+
+
+class Source(BaseModel):
+    path: str
+
+
+class Output(BaseModel):
+    database: str
+    table: str
+
+
+class Pipeline(BaseModel):
+    name: str
+    source: Source
+    steps: list[Step]
+    output: Output
+
+
+class PipelineError(Exception):
+    """엔드유저에게 그대로 보여 줄 수 있는 메시지."""
+
+
+def load_pipeline(path: str | Path) -> Pipeline:
+    raw = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
+    return Pipeline.model_validate(raw)
+
+
+def read_csv(path: str | Path, nrows: int | None = None) -> pd.DataFrame:
+    """서울 열린데이터광장 파일은 cp949인 경우가 많아 두 인코딩을 차례로 시도한다."""
+    path = Path(path)
+    if not path.exists():
+        raise PipelineError(f"원본 파일을 찾을 수 없습니다: {path}")
+    last = None
+    for encoding in ("utf-8-sig", "cp949"):
+        try:
+            return pd.read_csv(path, encoding=encoding, nrows=nrows)
+        except UnicodeDecodeError as exc:
+            last = exc
+    raise PipelineError(f"파일의 문자 인코딩을 읽지 못했습니다: {path} ({last})")
+
+
+def validate(pipeline: Pipeline) -> list[str]:
+    """실행 전에 설정과 파일을 맞춰 본다. 반환값은 사람이 읽을 문제 목록."""
+    problems: list[str] = []
+    header = read_csv(pipeline.source.path, nrows=0)
+    available = set(header.columns)
+    for i, step in enumerate(pipeline.steps, start=1):
+        for column in step.columns_used():
+            if column not in available:
+                problems.append(
+                    f"{i}번 단계({step.kind})가 없는 컬럼 '{column}'을 가리킵니다. "
+                    f"파일에 있는 컬럼: {', '.join(header.columns)}"
+                )
+        if step.select is not None:
+            available = set(step.select)
+    return problems
+
+
+def _cast(frame: pd.DataFrame, column: str, to: CastType, step_no: int) -> pd.DataFrame:
+    original = frame[column]
+    if to == "date":
+        converted = pd.to_datetime(original, format="mixed", errors="coerce")
+    elif to in ("int", "float"):
+        converted = pd.to_numeric(original, errors="coerce")
+    else:
+        return frame.assign(**{column: original.astype("string")})
+    bad = int(converted.isna().sum() - original.isna().sum())
+    if bad > 0:
+        examples = original[converted.isna() & original.notna()].head(3).tolist()
+        raise PipelineError(
+            f"{step_no}번 단계에서 '{column}' 컬럼을 {to}로 바꾸지 못했습니다. "
+            f"바꿀 수 없는 값 {bad}개, 예: {examples}"
+        )
+    if to == "int":
+        converted = converted.astype("int64")
+    return frame.assign(**{column: converted})
+
+
+def transform(pipeline: Pipeline, frame: pd.DataFrame) -> pd.DataFrame:
+    for i, step in enumerate(pipeline.steps, start=1):
+        if step.select is not None:
+            missing = [c for c in step.select if c not in frame.columns]
+            if missing:
+                raise PipelineError(f"{i}번 단계에 없는 컬럼이 있습니다: {', '.join(missing)}")
+            frame = frame[step.select]
+        elif step.cast is not None:
+            for column, to in step.cast.items():
+                frame = _cast(frame, column, to, i)
+        else:
+            try:
+                frame = frame.query(step.filter)
+            except Exception as exc:
+                raise PipelineError(
+                    f"{i}번 단계의 조건 '{step.filter}'을 이해하지 못했습니다. "
+                    f"컬럼 이름과 따옴표를 확인해 주세요. ({exc})"
+                ) from exc
+    return frame
+
+
+def preview(pipeline: Pipeline, rows: int = 20) -> pd.DataFrame:
+    """앞 200행만 읽어 변환 결과를 보여 준다. 적재는 하지 않는다."""
+    return transform(pipeline, read_csv(pipeline.source.path, nrows=200)).head(rows)
+
+
+def load(pipeline: Pipeline, frame: pd.DataFrame) -> int:
+    """같은 파일로 다시 돌려도 행이 겹치지 않도록 먼저 지우고 넣는다."""
+    source = Path(pipeline.source.path).name
+    frame = frame.assign(_source_file=source)
+    with closing(sqlite3.connect(pipeline.output.database)) as conn, conn:
+        exists = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (pipeline.output.table,)
+        ).fetchone()
+        if exists:
+            conn.execute(
+                f'DELETE FROM "{pipeline.output.table}" WHERE _source_file = ?', (source,)
+            )
+        frame.to_sql(pipeline.output.table, conn, if_exists="append", index=False)
+    return len(frame)
+
+
+def run(pipeline: Pipeline) -> int:
+    problems = validate(pipeline)
+    if problems:
+        raise PipelineError("\n".join(problems))
+    return load(pipeline, transform(pipeline, read_csv(pipeline.source.path)))
+
+
+if __name__ == "__main__":
+    import sys
+
+    if len(sys.argv) != 2:
+        raise SystemExit("사용법: python src/pipeline.py pipelines/subway_monthly.yaml")
+    config = load_pipeline(sys.argv[1])
+    try:
+        print(f"{run(config)}행을 {config.output.table} 테이블에 넣었습니다.")
+    except PipelineError as error:
+        raise SystemExit(str(error))

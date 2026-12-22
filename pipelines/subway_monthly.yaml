@@ -1,0 +1,12 @@
+name: subway_monthly
+source:
+  path: data/CARD_SUBWAY_MONTH_202611.csv
+steps:
+  - select: [사용일자, 노선명, 역명, 승차총승객수, 하차총승객수]
+  - cast:
+      승차총승객수: int
+      하차총승객수: int
+  - filter: "노선명 == '2호선'"
+output:
+  database: warehouse.db
+  table: subway_monthly

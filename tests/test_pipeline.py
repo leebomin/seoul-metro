@@ -1,0 +1,84 @@
+"""python tests/test_pipeline.py 로 돌린다. 실제 원본 파일 없이 동작을 확인한다."""
+import sqlite3
+from contextlib import closing
+import sys
+import tempfile
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+import pipeline as P  # noqa: E402
+
+CSV = """사용일자,노선명,역명,승차총승객수,하차총승객수,등록일자
+20261101,2호선,강남,12000,11800,20261103
+20261101,4호선,사당,5000,4900,20261103
+20261102,2호선,강남,13000,12900,20261104
+"""
+
+
+def make(tmp: Path, steps, table="t"):
+    (tmp / "in.csv").write_text(CSV, encoding="cp949")
+    return P.Pipeline.model_validate(
+        {
+            "name": "t",
+            "source": {"path": str(tmp / "in.csv")},
+            "steps": steps,
+            "output": {"database": str(tmp / "w.db"), "table": table},
+        }
+    )
+
+
+def main():
+    with tempfile.TemporaryDirectory() as d:
+        tmp = Path(d)
+        steps = [
+            {"select": ["사용일자", "노선명", "역명", "승차총승객수"]},
+            {"cast": {"승차총승객수": "int"}},
+            {"filter": "노선명 == '2호선'"},
+        ]
+        pl = make(tmp, steps)
+
+        assert P.validate(pl) == [], P.validate(pl)
+        out = P.transform(pl, P.read_csv(pl.source.path))
+        assert len(out) == 2, out
+        assert list(out.columns) == ["사용일자", "노선명", "역명", "승차총승객수"]
+        assert str(out["승차총승객수"].dtype) == "int64"
+
+        assert len(P.preview(pl)) == 2
+
+        # 같은 파일을 두 번 돌려도 행이 겹치지 않는다
+        assert P.run(pl) == 2
+        assert P.run(pl) == 2
+        with closing(sqlite3.connect(pl.output.database)) as conn:
+            assert conn.execute('SELECT COUNT(*) FROM "t"').fetchone()[0] == 2
+
+        # 없는 컬럼은 실행 전에 걸러진다
+        bad = make(tmp, [{"select": ["없는컬럼"]}], table="t2")
+        problems = P.validate(bad)
+        assert len(problems) == 1 and "없는컬럼" in problems[0], problems
+
+        # 숫자로 바꿀 수 없는 값은 몇 개인지 알려 준다
+        (tmp / "bad.csv").write_text(
+            "역명,승차총승객수\n강남,1200\n사당,집계중\n", encoding="cp949"
+        )
+        bad2 = make(tmp, [{"cast": {"승차총승객수": "int"}}], table="t3")
+        bad2.source.path = str(tmp / "bad.csv")
+        try:
+            P.run(bad2)
+        except P.PipelineError as e:
+            assert "1개" in str(e) and "집계중" in str(e), str(e)
+        else:
+            raise AssertionError("숫자 변환 실패를 잡지 못했습니다")
+
+        # 단계 하나에 두 가지를 적으면 설정 단계에서 막힌다
+        try:
+            P.Step(select=["a"], filter="a == 1")
+        except Exception as e:
+            assert "하나만" in str(e), str(e)
+        else:
+            raise AssertionError("단계 검증이 동작하지 않았습니다")
+
+    print("모든 확인 통과")
+
+
+if __name__ == "__main__":
+    main()
