@@ -134,6 +134,24 @@ def main():
         assert history["rows"].iloc[0] == 0 and history["rows"].iloc[1] > 0, history["rows"].tolist()
         assert "없는컬럼" in history["message"].iloc[0], history["message"].iloc[0]
 
+        # 한 파일이 실패해도 나머지는 계속 적재한다
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+        import backfill
+
+        (tmp / "m_01.csv").write_text("역명,승차총승객수\n강남,100\n", encoding="utf-8")
+        (tmp / "m_02.csv").write_text('a,b\n1,"2\n', encoding="utf-8")
+        (tmp / "m_03.csv").write_text("역명,승차총승객수\n사당,200\n", encoding="utf-8")
+        config = tmp / "many.yaml"
+        config.write_text(
+            "name: many\nsource:\n  path: x.csv\nsteps: []\n"
+            f"output:\n  database: {(tmp / 'w.db').as_posix()}\n  table: many\n",
+            encoding="utf-8",
+        )
+        code = backfill.main(str(config), "m_*.csv", tmp)
+        assert code == 1, code
+        done = P.run_log((tmp / "w.db").as_posix()).head(3)
+        assert sorted(done["status"]) == ["성공", "성공", "실패"], list(done["status"])
+
         # 단계 하나에 두 가지를 적으면 설정 단계에서 막힌다
         try:
             P.Step(select=["a"], filter="a == 1")
