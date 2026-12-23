@@ -11,9 +11,15 @@ sys.path.insert(0, str(ROOT / "src"))
 import pipeline as P  # noqa: E402
 
 st.set_page_config(page_title="지하철 승하차 파이프라인", layout="wide")
-# 이모지는 색이 정해져 있어 grayscale 로 회색을 만든다.
+# 이모지는 색을 못 바꿔서 직접 그린다. 회색 몸체에 창만 포인트색.
 st.markdown(
-    '<div style="font-size:26px;line-height:1;filter:grayscale(1);opacity:.5">🚇</div>',
+    """<svg width="76" height="76" viewBox="0 0 48 48" fill="none">
+      <path d="M11 38h26l5 7H6z" fill="#C4C4BE"/>
+      <rect x="9" y="2" width="30" height="37" rx="9" fill="#DCDCD8"/>
+      <rect x="14" y="8" width="20" height="13" rx="3" fill="#1F32A8"/>
+      <circle cx="17.5" cy="30" r="2.8" fill="#86867F"/>
+      <circle cx="30.5" cy="30" r="2.8" fill="#86867F"/>
+    </svg>""",
     unsafe_allow_html=True,
 )
 st.title("지하철 승하차 파이프라인")
