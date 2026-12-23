@@ -1,0 +1,14 @@
+name: station_totals
+source:
+  table: subway_daily
+steps:
+  - group:
+      by: [노선명, 역명]
+      sum: [승차총승객수, 하차총승객수]
+checks:
+  - unique: [노선명, 역명]
+  - min: {승차총승객수: 0, 하차총승객수: 0}
+  - rows_between: [400, 700]
+output:
+  database: warehouse.db
+  table: station_totals

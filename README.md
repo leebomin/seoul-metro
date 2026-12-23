@@ -71,6 +71,38 @@ python src/pipeline.py pipelines/subway_monthly.yaml
 2번 단계에서 '승차총승객수' 컬럼을 int로 바꾸지 못했습니다. 바꿀 수 없는 값 1개, 예: ['집계중']
 ```
 
+## 적재한 테이블을 다시 집계하기
+
+`source` 에 파일 대신 테이블을 적으면 이미 넣은 것을 읽어 다음 단계를 돌린다.
+`group` 단계로 묶어 합친다.
+
+```yaml
+name: station_totals
+source:
+  table: subway_daily
+steps:
+  - group:
+      by: [노선명, 역명]
+      sum: [승차총승객수, 하차총승객수]
+output:
+  database: warehouse.db
+  table: station_totals
+```
+
+```
+python backfill.py pipelines/subway_year.yaml     # 원본 열두 달
+python src/pipeline.py pipelines/station_totals.yaml   # 그 위에 집계
+```
+
+순서가 있다. 집계는 원본이 들어가 있어야 돌고, 테이블이 없으면 무엇을 먼저 하라고 알려 준다.
+집계도 같은 방식으로 다시 돌릴 수 있다. 1년치 225,201행을 노선과 역으로 묶으면 626행이 된다.
+533개 역인데 626행인 것은 환승역이 노선마다 따로 집계되기 때문이다.
+
+승차 1년 합계 상위는 2호선 잠실(송파구청) 29,577,962명, 1호선 서울역 28,911,205명,
+2호선 강남 28,365,799명이다.
+
+월별로 묶으려면 날짜에서 연월을 뽑아내는 단계가 필요한데 아직 없다. 지금은 기간 전체 합계만 된다.
+
 ## 값이 말이 되는지 보기
 
 컬럼이 있고 타입이 맞아도 값은 틀릴 수 있다. 승차 수가 음수이거나, 같은 날 같은 역이 두 번

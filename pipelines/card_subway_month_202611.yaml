@@ -1,0 +1,8 @@
+name: card_subway_month_202611
+source:
+  path: data/CARD_SUBWAY_MONTH_202611.csv
+steps:
+- filter: '`노선명` == ''2호선'''
+output:
+  database: warehouse.db
+  table: card_subway_month_202611

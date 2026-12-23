@@ -16,34 +16,54 @@ from pydantic import BaseModel, field_validator, model_validator
 CastType = Literal["int", "float", "str", "date"]
 
 
+KINDS = ("select", "filter", "cast", "group")
+
+
 class Step(BaseModel):
     select: list[str] | None = None
     filter: str | None = None
     cast: dict[str, CastType] | None = None
+    group: Group | None = None
 
     @model_validator(mode="after")
     def exactly_one(self):
-        used = [k for k in ("select", "filter", "cast") if getattr(self, k) is not None]
+        used = [k for k in KINDS if getattr(self, k) is not None]
         if len(used) != 1:
             raise ValueError(
-                f"단계 하나에는 select, filter, cast 중 하나만 적습니다. 지금 적힌 것: {used or '없음'}"
+                f"단계 하나에는 {', '.join(KINDS)} 중 하나만 적습니다. 지금 적힌 것: {used or '없음'}"
             )
         return self
 
     @property
     def kind(self) -> str:
-        return next(k for k in ("select", "filter", "cast") if getattr(self, k) is not None)
+        return next(k for k in KINDS if getattr(self, k) is not None)
 
     def columns_used(self) -> list[str]:
         if self.select is not None:
             return list(self.select)
         if self.cast is not None:
             return list(self.cast)
+        if self.group is not None:
+            return list(self.group.by) + list(self.group.sum)
         return []
 
 
+class Group(BaseModel):
+    by: list[str]
+    sum: list[str]
+
+
 class Source(BaseModel):
-    path: str
+    """CSV 파일이거나 이미 적재된 테이블. 테이블이면 넣을 곳과 같은 데이터베이스에서 읽는다."""
+
+    path: str | None = None
+    table: str | None = None
+
+    @model_validator(mode="after")
+    def exactly_one(self):
+        if (self.path is None) == (self.table is None):
+            raise ValueError("source 에는 path 와 table 중 하나만 적습니다.")
+        return self
 
 
 class Output(BaseModel):
@@ -126,20 +146,43 @@ def read_csv(path: str | Path, nrows: int | None = None) -> pd.DataFrame:
     raise PipelineError(f"파일의 문자 인코딩을 읽지 못했습니다: {path} ({last})")
 
 
+def read_source(pipeline: Pipeline, nrows: int | None = None) -> pd.DataFrame:
+    """CSV든 테이블이든 같은 모양의 표로 돌려준다."""
+    if pipeline.source.path is not None:
+        return read_csv(pipeline.source.path, nrows=nrows)
+    with closing(sqlite3.connect(pipeline.output.database)) as conn:
+        exists = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (pipeline.source.table,)
+        ).fetchone()
+        if not exists:
+            raise PipelineError(
+                f"'{pipeline.source.table}' 테이블이 아직 없습니다. "
+                "원본을 먼저 적재한 뒤에 이 설정을 돌려 주세요."
+            )
+        limit = "" if nrows is None else f" LIMIT {int(nrows)}"
+        return pd.read_sql(f'SELECT * FROM "{pipeline.source.table}"{limit}', conn)
+
+
+def source_name(pipeline: Pipeline) -> str:
+    return Path(pipeline.source.path).name if pipeline.source.path else pipeline.source.table
+
+
 def validate(pipeline: Pipeline) -> list[str]:
-    """실행 전에 설정과 파일을 맞춰 본다. 반환값은 사람이 읽을 문제 목록."""
+    """실행 전에 설정과 원본을 맞춰 본다. 반환값은 사람이 읽을 문제 목록."""
     problems: list[str] = []
-    header = read_csv(pipeline.source.path, nrows=0)
+    header = read_source(pipeline, nrows=0)
     available = set(header.columns)
     for i, step in enumerate(pipeline.steps, start=1):
         for column in step.columns_used():
             if column not in available:
                 problems.append(
                     f"{i}번 단계({step.kind})가 없는 컬럼 '{column}'을 가리킵니다. "
-                    f"파일에 있는 컬럼: {', '.join(header.columns)}"
+                    f"원본에 있는 컬럼: {', '.join(header.columns)}"
                 )
         if step.select is not None:
             available = set(step.select)
+        elif step.group is not None:
+            available = set(step.group.by) | set(step.group.sum)
     return problems
 
 
@@ -183,6 +226,13 @@ def transform(pipeline: Pipeline, frame: pd.DataFrame) -> pd.DataFrame:
         elif step.cast is not None:
             for column, to in step.cast.items():
                 frame = _cast(frame, column, to, i)
+        elif step.group is not None:
+            missing = [c for c in step.group.by + step.group.sum if c not in frame.columns]
+            if missing:
+                raise PipelineError(f"{i}번 단계에 없는 컬럼이 있습니다: {', '.join(missing)}")
+            frame = (
+                frame.groupby(step.group.by, dropna=False)[step.group.sum].sum().reset_index()
+            )
         else:
             try:
                 frame = frame.query(step.filter)
@@ -237,12 +287,12 @@ def preview(pipeline: Pipeline, rows: int = 20) -> pd.DataFrame:
     있어서 앞 200행에 2호선이 없다. 사용자는 조건이 틀렸다고 오해하게 된다. 그래서 전체를 읽는다.
     shortcut: 월별 파일이 1MB 남짓이라 전체를 읽어도 빠르다, 파일이 수백 MB로 커지면 표본 추출로 바꾼다.
     """
-    return transform(pipeline, read_csv(pipeline.source.path)).head(rows)
+    return transform(pipeline, read_source(pipeline)).head(rows)
 
 
 def load(pipeline: Pipeline, frame: pd.DataFrame) -> int:
     """같은 파일로 다시 돌려도 행이 겹치지 않도록 먼저 지우고 넣는다."""
-    source = Path(pipeline.source.path).name
+    source = source_name(pipeline)
     frame = frame.assign(_source_file=source)
     with closing(sqlite3.connect(pipeline.output.database)) as conn, conn:
         exists = conn.execute(
@@ -284,7 +334,7 @@ def _record(pipeline: Pipeline, started: float, rows: int, status: str, message:
                 (
                     datetime.fromtimestamp(started).isoformat(timespec="seconds"),
                     pipeline.name,
-                    Path(pipeline.source.path).name,
+                    source_name(pipeline),
                     pipeline.output.table,
                     rows,
                     round(time.time() - started, 3),
@@ -315,7 +365,7 @@ def run(pipeline: Pipeline) -> int:
         problems = validate(pipeline)
         if problems:
             raise PipelineError("\n".join(problems))
-        frame = transform(pipeline, read_csv(pipeline.source.path))
+        frame = transform(pipeline, read_source(pipeline))
         broken = check(pipeline, frame)
         if broken:
             raise PipelineError("검사에 걸려 넣지 않았습니다.\n" + "\n".join(broken))

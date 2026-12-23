@@ -135,6 +135,43 @@ def main():
         assert history["rows"].iloc[0] == 0 and history["rows"].iloc[1] > 0, history["rows"].tolist()
         assert "없는컬럼" in history["message"].iloc[0], history["message"].iloc[0]
 
+        # 적재한 테이블을 다시 읽어 집계한다
+        raw = make(tmp, [{"cast": {"승차총승객수": "int"}}], table="daily")
+        P.run(raw)
+        rolled = P.Pipeline.model_validate({
+            "name": "rolled",
+            "source": {"table": "daily"},
+            "steps": [{"group": {"by": ["노선명"], "sum": ["승차총승객수"]}}],
+            "output": {"database": str(tmp / "w.db"), "table": "rolled"},
+        })
+        assert P.run(rolled) == 2
+        with closing(sqlite3.connect(str(tmp / "w.db"))) as conn:
+            got = dict(conn.execute("SELECT 노선명, 승차총승객수 FROM rolled").fetchall())
+        assert got == {"2호선": 25000, "4호선": 5000}, got
+
+        # 원본 테이블이 없으면 무엇을 먼저 해야 하는지 알려 준다
+        missing_table = P.Pipeline.model_validate({
+            "name": "x",
+            "source": {"table": "아직없음"},
+            "steps": [],
+            "output": {"database": str(tmp / "w.db"), "table": "x"},
+        })
+        try:
+            P.run(missing_table)
+        except P.PipelineError as e:
+            assert "먼저 적재한 뒤" in str(e), str(e)
+        else:
+            raise AssertionError("없는 테이블을 잡지 못했습니다")
+
+        # path 와 table 을 같이 적거나 둘 다 빼면 막는다
+        for bad_source in ({"path": "a.csv", "table": "t"}, {}):
+            try:
+                P.Source.model_validate(bad_source)
+            except Exception as e:
+                assert "하나만" in str(e), str(e)
+            else:
+                raise AssertionError(f"source 검증이 동작하지 않았습니다: {bad_source}")
+
         # 규칙에 걸리면 한 행도 넣지 않는다
         bad = make(tmp, [], table="t8", checks=[{"rows_between": [10, 20]}])
         try:
