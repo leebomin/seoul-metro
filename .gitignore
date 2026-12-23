@@ -2,3 +2,5 @@ data/*.csv
 *.db
 __pycache__/
 .venv/
+st_*.log
+warehouse.db

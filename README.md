@@ -34,6 +34,16 @@ output:
 
 ```
 pip install -r requirements.txt
+streamlit run app.py
+```
+
+화면에서 원본 파일을 고르면 그 파일의 컬럼이 그대로 나온다. 남길 컬럼을 고르고, 타입을 바꿀 컬럼을 지정하고,
+조건을 한 줄 적은 뒤 미리보기로 상위 20행이 어떻게 바뀌는지 확인하고 적재한다.
+조립한 설정은 아래 "설정 파일"에 YAML로 그대로 나오고, 버튼 하나로 `pipelines/` 에 저장된다.
+
+설정 파일이 있으면 화면 없이도 돌릴 수 있다.
+
+```
 python src/pipeline.py pipelines/subway_monthly.yaml
 ```
 
