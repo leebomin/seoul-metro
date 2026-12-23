@@ -303,7 +303,8 @@ def preview(pipeline: Pipeline, rows: int = 20) -> pd.DataFrame:
     있어서 앞 200행에 2호선이 없다. 사용자는 조건이 틀렸다고 오해하게 된다. 그래서 전체를 읽는다.
     shortcut: 월별 파일이 1MB 남짓이라 전체를 읽어도 빠르다, 파일이 수백 MB로 커지면 표본 추출로 바꾼다.
     """
-    return transform(pipeline, read_source(pipeline)).head(rows)
+    # 조건을 걸면 원본 행 번호가 남아 561 부터 시작한다. 보는 사람에게는 1 부터가 맞다.
+    return transform(pipeline, read_source(pipeline)).head(rows).reset_index(drop=True)
 
 
 def load(pipeline: Pipeline, frame: pd.DataFrame) -> int:
