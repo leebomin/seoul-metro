@@ -65,14 +65,18 @@ def load_pipeline(path: str | Path) -> Pipeline:
 
 
 def read_csv(path: str | Path, nrows: int | None = None) -> pd.DataFrame:
-    """서울 열린데이터광장 파일은 cp949인 경우가 많아 두 인코딩을 차례로 시도한다."""
+    """인코딩을 두 가지로 시도한다.
+
+    index_col=False 는 꼭 필요하다. 승하차 원본은 데이터 행 끝에 빈 필드가 하나 더 붙어 있어서,
+    그냥 읽으면 pandas가 첫 컬럼을 인덱스로 삼아 값이 한 칸씩 밀린 채로 조용히 들어온다.
+    """
     path = Path(path)
     if not path.exists():
         raise PipelineError(f"원본 파일을 찾을 수 없습니다: {path}")
     last = None
     for encoding in ("utf-8-sig", "cp949"):
         try:
-            return pd.read_csv(path, encoding=encoding, nrows=nrows)
+            return pd.read_csv(path, encoding=encoding, nrows=nrows, index_col=False)
         except UnicodeDecodeError as exc:
             last = exc
     raise PipelineError(f"파일의 문자 인코딩을 읽지 못했습니다: {path} ({last})")

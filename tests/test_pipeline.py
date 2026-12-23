@@ -69,6 +69,14 @@ def main():
         else:
             raise AssertionError("숫자 변환 실패를 잡지 못했습니다")
 
+        # 원본처럼 행 끝에 빈 필드가 하나 더 붙어도 컬럼이 밀리지 않는다
+        (tmp / "trail.csv").write_text(
+            '"사용일자","노선명","역명"\n"20261101","신림선","보라매병원",""\n', encoding="utf-8-sig"
+        )
+        shifted = P.read_csv(tmp / "trail.csv")
+        assert list(shifted.columns) == ["사용일자", "노선명", "역명"], shifted.columns
+        assert shifted.iloc[0].tolist() == [20261101, "신림선", "보라매병원"], shifted.iloc[0].tolist()
+
         # 단계 하나에 두 가지를 적으면 설정 단계에서 막힌다
         try:
             P.Step(select=["a"], filter="a == 1")
