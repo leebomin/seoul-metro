@@ -65,7 +65,11 @@ for problem in problems:
 left, right = st.columns(2)
 if left.button("미리보기", disabled=bool(problems)):
     try:
-        st.dataframe(P.preview(pipe), width="stretch")
+        result = P.preview(pipe)
+        if result.empty:
+            st.info("조건에 맞는 행이 없습니다. 조건을 확인해 주세요.")
+        else:
+            st.dataframe(result, width="stretch")
     except P.PipelineError as error:
         st.error(str(error))
 

@@ -141,8 +141,13 @@ def transform(pipeline: Pipeline, frame: pd.DataFrame) -> pd.DataFrame:
 
 
 def preview(pipeline: Pipeline, rows: int = 20) -> pd.DataFrame:
-    """앞 200행만 읽어 변환 결과를 보여 준다. 적재는 하지 않는다."""
-    return transform(pipeline, read_csv(pipeline.source.path, nrows=200)).head(rows)
+    """변환 결과의 앞부분만 보여 준다. 적재는 하지 않는다.
+
+    파일 앞부분만 읽으면 조건에 맞는 행이 한 줄도 없을 수 있다. 승하차 원본은 노선 순서로 정렬돼
+    있어서 앞 200행에 2호선이 없다. 사용자는 조건이 틀렸다고 오해하게 된다. 그래서 전체를 읽는다.
+    shortcut: 월별 파일이 1MB 남짓이라 전체를 읽어도 빠르다, 파일이 수백 MB로 커지면 표본 추출로 바꾼다.
+    """
+    return transform(pipeline, read_csv(pipeline.source.path)).head(rows)
 
 
 def load(pipeline: Pipeline, frame: pd.DataFrame) -> int:
