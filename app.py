@@ -61,10 +61,17 @@ with row_side:
         else:
             condition = "`{}` == '{}'".format(filter_column, str(picked).replace("'", "\\'"))
 
-rows = f"{filter_column} 값이 {picked} 인 행" if condition else "모든 행"
+def eul(word: str) -> str:
+    """앞말 받침에 따라 '을'과 '를'이 갈린다. 한글이 아니면 받침 없는 것으로 본다."""
+    last = word[-1]
+    batchim = "가" <= last <= "힣" and (ord(last) - 0xAC00) % 28
+    return word + ("을" if batchim else "를")
+
+
+rows = f"{filter_column} 값이 {picked}인 행" if condition else "모든 행"
 columns = "컬럼 전부" if selected == header else "컬럼 " + ", ".join(selected)
 changed = f", {', '.join(casts)} 타입을 바꿔" if casts else ""
-st.info(f"{source.name} 에서 {rows}을 골라 {columns}을{changed} {table} 테이블에 넣습니다.")
+st.info(f"{source.name} 에서 {eul(rows)} 골라 {eul(columns)}{changed} {table} 테이블에 넣습니다.")
 
 steps = []
 if selected and selected != header:
