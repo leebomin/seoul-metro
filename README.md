@@ -77,6 +77,9 @@ python src/pipeline.py pipelines/subway_monthly.yaml
 python tests/test_pipeline.py
 ```
 
+실제 파일로 돌려보기 전까지 오류 없이 성공으로 끝나던 결함이 세 건 있었다. 증상과 원인,
+무엇으로 막았는지는 [docs/defects.md](docs/defects.md) 에 적어 두었다.
+
 ## 실제 데이터로 확인한 것
 
 2026년 10월과 11월 파일을 받아 같은 설정으로 돌렸다. `source.path`의 연월만 바꿨다.
