@@ -7,11 +7,24 @@ sys.path.insert(0, str(ROOT / "src"))
 import pipeline as P  # noqa: E402
 
 
-def main(config_path: str, pattern: str = "CARD_SUBWAY_MONTH_*.csv", folder: Path = ROOT / "data") -> int:
+def main(config_path: str, pattern: str = "CARD_SUBWAY_MONTH_*.csv", folder: Path = ROOT / "data",
+         only_new: bool = False) -> int:
     pipeline = P.load_pipeline(config_path)
     files = sorted(Path(folder).glob(pattern))
     if not files:
         raise SystemExit(f"{folder} 에 {pattern} 에 맞는 파일이 없습니다.")
+
+    skipped = []
+    if only_new:
+        # 실행 이력에 성공으로 남은 파일은 건너뛴다. 고친 파일을 다시 넣으려면 이 옵션을 빼고 돌린다.
+        done = P.loaded_files(pipeline.output.database, pipeline.output.table)
+        skipped = [path for path in files if path.name in done]
+        files = [path for path in files if path.name not in done]
+        if skipped:
+            print(f"이미 들어간 {len(skipped)}개 파일을 건너뜁니다: {', '.join(p.name for p in skipped)}")
+        if not files:
+            print("새로 넣을 파일이 없습니다.")
+            return 0
 
     total, failed = 0, []
     for path in files:
@@ -34,6 +47,7 @@ def main(config_path: str, pattern: str = "CARD_SUBWAY_MONTH_*.csv", folder: Pat
 
 
 if __name__ == "__main__":
-    if len(sys.argv) not in (2, 3):
-        raise SystemExit("사용법: python backfill.py pipelines/subway_year.yaml [파일패턴]")
-    raise SystemExit(main(*sys.argv[1:]))
+    args = [a for a in sys.argv[1:] if a != "--new"]
+    if len(args) not in (1, 2):
+        raise SystemExit("사용법: python backfill.py pipelines/subway_year.yaml [파일패턴] [--new]")
+    raise SystemExit(main(*args, only_new="--new" in sys.argv))

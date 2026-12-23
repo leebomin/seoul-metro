@@ -246,6 +246,15 @@ def main():
         done = P.run_log((tmp / "w.db").as_posix()).head(3)
         assert sorted(done["status"]) == ["성공", "성공", "실패"], list(done["status"])
 
+        # --new 는 이미 성공한 파일을 건너뛰고, 고친 파일은 다시 넣는다
+        database = (tmp / "w.db").as_posix()
+        assert P.loaded_files(database, "many") == {"m_01.csv", "m_03.csv"}
+        before = len(P.run_log(database, limit=99))
+        assert backfill.main(str(config), "m_01.csv", tmp, only_new=True) == 0
+        assert len(P.run_log(database, limit=99)) == before, "건너뛴 파일이 이력에 남았다"
+        assert backfill.main(str(config), "m_01.csv", tmp) == 0
+        assert len(P.run_log(database, limit=99)) == before + 1
+
         # 단계 하나에 두 가지를 적으면 설정 단계에서 막힌다
         try:
             P.Step(select=["a"], filter="a == 1")

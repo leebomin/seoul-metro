@@ -376,6 +376,23 @@ def run_log(database: str, limit: int = 10) -> pd.DataFrame:
         )
 
 
+def loaded_files(database: str, table: str) -> set[str]:
+    """그 테이블에 성공적으로 들어간 원본 파일 이름. 이력이 없으면 빈 집합."""
+    if not Path(database).exists():
+        return set()
+    with closing(sqlite3.connect(database)) as conn:
+        exists = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (RUN_LOG,)
+        ).fetchone()
+        if not exists:
+            return set()
+        rows = conn.execute(
+            f'SELECT source_file FROM "{RUN_LOG}" WHERE target_table = ? AND status = ?',
+            (table, "성공"),
+        )
+        return {row[0] for row in rows}
+
+
 def run(pipeline: Pipeline) -> int:
     started = time.time()
     try:
