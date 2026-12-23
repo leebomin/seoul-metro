@@ -1,6 +1,7 @@
 """설정 파일 하나로 CSV를 정제해 SQLite에 넣는다. 비개발자가 YAML만 고쳐 쓰는 것이 목적."""
 from __future__ import annotations
 
+import re
 import sqlite3
 from contextlib import closing
 from pathlib import Path
@@ -8,7 +9,7 @@ from typing import Literal
 
 import pandas as pd
 import yaml
-from pydantic import BaseModel, model_validator
+from pydantic import BaseModel, field_validator, model_validator
 
 CastType = Literal["int", "float", "str", "date"]
 
@@ -47,6 +48,17 @@ class Output(BaseModel):
     database: str
     table: str
 
+    @field_validator("table")
+    @classmethod
+    def plain_identifier(cls, value: str) -> str:
+        """테이블 이름은 사용자가 직접 적는 값이라 그대로 SQL에 넣지 않는다."""
+        if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", value):
+            raise ValueError(
+                f"테이블 이름 '{value}'은 쓸 수 없습니다. 영문자나 밑줄로 시작하고 "
+                "영문자, 숫자, 밑줄만 쓸 수 있습니다."
+            )
+        return value
+
 
 class Pipeline(BaseModel):
     name: str
@@ -79,6 +91,10 @@ def read_csv(path: str | Path, nrows: int | None = None) -> pd.DataFrame:
             return pd.read_csv(path, encoding=encoding, nrows=nrows, index_col=False)
         except UnicodeDecodeError as exc:
             last = exc
+        except pd.errors.ParserError as exc:
+            raise PipelineError(
+                f"CSV 형식이 깨져 있어 읽지 못했습니다: {path} ({exc})"
+            ) from exc
     raise PipelineError(f"파일의 문자 인코딩을 읽지 못했습니다: {path} ({last})")
 
 
@@ -102,7 +118,11 @@ def validate(pipeline: Pipeline) -> list[str]:
 def _cast(frame: pd.DataFrame, column: str, to: CastType, step_no: int) -> pd.DataFrame:
     original = frame[column]
     if to == "date":
-        converted = pd.to_datetime(original, format="mixed", errors="coerce")
+        # 20261101 같은 숫자를 그냥 넘기면 pandas가 나노초로 읽어 1970년이 된다. 오류 없이 틀린다.
+        text = original.astype("string").str.strip()
+        known = text.dropna()
+        fmt = "%Y%m%d" if len(known) and known.str.fullmatch(r"\d{8}").all() else "mixed"
+        converted = pd.to_datetime(text, format=fmt, errors="coerce")
     elif to in ("int", "float"):
         converted = pd.to_numeric(original, errors="coerce")
     else:
@@ -115,6 +135,12 @@ def _cast(frame: pd.DataFrame, column: str, to: CastType, step_no: int) -> pd.Da
             f"바꿀 수 없는 값 {bad}개, 예: {examples}"
         )
     if to == "int":
+        empty = int(converted.isna().sum())
+        if empty:
+            raise PipelineError(
+                f"{step_no}번 단계에서 '{column}' 컬럼을 int로 바꾸지 못했습니다. "
+                f"빈 값 {empty}개가 있습니다. float로 바꾸거나 빈 값을 먼저 걸러 주세요."
+            )
         converted = converted.astype("int64")
     return frame.assign(**{column: converted})
 
@@ -159,6 +185,17 @@ def load(pipeline: Pipeline, frame: pd.DataFrame) -> int:
             "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (pipeline.output.table,)
         ).fetchone()
         if exists:
+            already = [
+                row[1]
+                for row in conn.execute(f'PRAGMA table_info("{pipeline.output.table}")')
+            ]
+            if set(already) != set(frame.columns):
+                raise PipelineError(
+                    f"'{pipeline.output.table}' 테이블은 이미 다른 컬럼 구성으로 만들어져 있습니다.\n"
+                    f"기존: {', '.join(already)}\n"
+                    f"지금: {', '.join(frame.columns)}\n"
+                    "테이블 이름을 바꾸거나 남길 컬럼을 기존과 맞춰 주세요."
+                )
             conn.execute(
                 f'DELETE FROM "{pipeline.output.table}" WHERE _source_file = ?', (source,)
             )

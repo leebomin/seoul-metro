@@ -77,6 +77,50 @@ def main():
         assert list(shifted.columns) == ["사용일자", "노선명", "역명"], shifted.columns
         assert shifted.iloc[0].tolist() == [20261101, "신림선", "보라매병원"], shifted.iloc[0].tolist()
 
+        # 20261101 같은 숫자 날짜가 1970년으로 밀리지 않는다
+        dated = P.transform(make(tmp, [{"cast": {"사용일자": "date"}}], table="t4"), P.read_csv(tmp / "in.csv"))
+        assert str(dated["사용일자"].iloc[0].date()) == "2026-11-01", dated["사용일자"].iloc[0]
+
+        # 빈 값이 있는 컬럼을 int로 바꾸려 하면 몇 개인지 알려 준다
+        (tmp / "blank.csv").write_text("역명,승차총승객수\n강남,100\n사당,\n", encoding="utf-8")
+        blank = make(tmp, [{"cast": {"승차총승객수": "int"}}], table="t5")
+        blank.source.path = str(tmp / "blank.csv")
+        try:
+            P.run(blank)
+        except P.PipelineError as e:
+            assert "빈 값 1개" in str(e), str(e)
+        else:
+            raise AssertionError("빈 값을 잡지 못했습니다")
+
+        # CSV 자체가 깨졌을 때
+        (tmp / "broken.csv").write_text('a,b\n1,"2\n', encoding="utf-8")
+        try:
+            P.read_csv(tmp / "broken.csv")
+        except P.PipelineError as e:
+            assert "깨져" in str(e), str(e)
+        else:
+            raise AssertionError("깨진 CSV를 잡지 못했습니다")
+
+        # 테이블 이름은 평범한 식별자만 받는다
+        try:
+            P.Output(database="w.db", table='x" ; DROP TABLE y --')
+        except Exception as e:
+            assert "쓸 수 없습니다" in str(e), str(e)
+        else:
+            raise AssertionError("테이블 이름 검증이 동작하지 않았습니다")
+
+        # 컬럼 구성이 다른 테이블에는 넣지 않는다
+        import pandas as pd
+
+        other = make(tmp, [], table="t6")
+        P.load(other, pd.DataFrame({"a": [1]}))
+        try:
+            P.load(other, pd.DataFrame({"zzz": [1]}))
+        except P.PipelineError as e:
+            assert "다른 컬럼 구성" in str(e), str(e)
+        else:
+            raise AssertionError("컬럼 구성 차이를 잡지 못했습니다")
+
         # 단계 하나에 두 가지를 적으면 설정 단계에서 막힌다
         try:
             P.Step(select=["a"], filter="a == 1")
