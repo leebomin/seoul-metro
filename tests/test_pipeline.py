@@ -149,6 +149,26 @@ def main():
             got = dict(conn.execute("SELECT 노선명, 승차총승객수 FROM rolled").fetchall())
         assert got == {"2호선": 25000, "4호선": 5000}, got
 
+        # 날짜에서 연월을 뽑아 묶는다
+        monthly = make(tmp, [
+            {"cast": {"사용일자": "date", "승차총승객수": "int"}},
+            {"month": {"사용일자": "연월"}},
+            {"group": {"by": ["연월"], "sum": ["승차총승객수"]}},
+        ], table="monthly")
+        assert P.validate(monthly) == [], P.validate(monthly)
+        rolled_up = P.transform(monthly, P.read_csv(tmp / "in.csv"))
+        assert rolled_up.to_dict("records") == [{"연월": "2026-11", "승차총승객수": 30000}], rolled_up
+
+        # 날짜로 읽을 수 없는 값은 연월을 만들지 않고 막는다
+        (tmp / "nodate.csv").write_text("사용일자\n내일\n", encoding="utf-8")
+        broken_date = make(tmp, [{"month": {"사용일자": "연월"}}], table="t11")
+        try:
+            P.transform(broken_date, P.read_csv(tmp / "nodate.csv"))
+        except P.PipelineError as e:
+            assert "날짜로 읽지 못했습니다" in str(e), str(e)
+        else:
+            raise AssertionError("읽을 수 없는 날짜를 잡지 못했습니다")
+
         # 원본 테이블이 없으면 무엇을 먼저 해야 하는지 알려 준다
         missing_table = P.Pipeline.model_validate({
             "name": "x",

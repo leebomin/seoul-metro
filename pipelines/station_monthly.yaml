@@ -1,0 +1,16 @@
+name: station_monthly
+source:
+  table: subway_daily
+steps:
+  - month: {사용일자: 연월}
+  - group:
+      by: [연월, 노선명, 역명]
+      sum: [승차총승객수, 하차총승객수]
+checks:
+  - not_null: [연월]
+  - unique: [연월, 노선명, 역명]
+  - min: {승차총승객수: 0, 하차총승객수: 0}
+  - rows_between: [6000, 9000]
+output:
+  database: warehouse.db
+  table: station_monthly

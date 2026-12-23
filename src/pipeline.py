@@ -16,13 +16,14 @@ from pydantic import BaseModel, field_validator, model_validator
 CastType = Literal["int", "float", "str", "date"]
 
 
-KINDS = ("select", "filter", "cast", "group")
+KINDS = ("select", "filter", "cast", "month", "group")
 
 
 class Step(BaseModel):
     select: list[str] | None = None
     filter: str | None = None
     cast: dict[str, CastType] | None = None
+    month: dict[str, str] | None = None
     group: Group | None = None
 
     @model_validator(mode="after")
@@ -43,6 +44,8 @@ class Step(BaseModel):
             return list(self.select)
         if self.cast is not None:
             return list(self.cast)
+        if self.month is not None:
+            return list(self.month)
         if self.group is not None:
             return list(self.group.by) + list(self.group.sum)
         return []
@@ -181,6 +184,8 @@ def validate(pipeline: Pipeline) -> list[str]:
                 )
         if step.select is not None:
             available = set(step.select)
+        elif step.month is not None:
+            available |= set(step.month.values())
         elif step.group is not None:
             available = set(step.group.by) | set(step.group.sum)
     return problems
@@ -226,6 +231,17 @@ def transform(pipeline: Pipeline, frame: pd.DataFrame) -> pd.DataFrame:
         elif step.cast is not None:
             for column, to in step.cast.items():
                 frame = _cast(frame, column, to, i)
+        elif step.month is not None:
+            for column, name in step.month.items():
+                parsed = pd.to_datetime(frame[column], errors="coerce")
+                unreadable = int(parsed.isna().sum() - frame[column].isna().sum())
+                if unreadable > 0:
+                    examples = frame[column][parsed.isna() & frame[column].notna()].head(3).tolist()
+                    raise PipelineError(
+                        f"{i}번 단계에서 '{column}' 컬럼을 날짜로 읽지 못했습니다. "
+                        f"읽을 수 없는 값 {unreadable}개, 예: {examples}"
+                    )
+                frame = frame.assign(**{name: parsed.dt.strftime("%Y-%m")})
         elif step.group is not None:
             missing = [c for c in step.group.by + step.group.sum if c not in frame.columns]
             if missing:
