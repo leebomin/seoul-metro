@@ -2,6 +2,7 @@
 import sys
 from pathlib import Path
 
+import pandas as pd
 import streamlit as st
 import yaml
 
@@ -19,6 +20,12 @@ if not csv_files:
 
 source = st.selectbox("원본 파일", csv_files, format_func=lambda p: p.name)
 
+@st.cache_data(show_spinner=False)
+def load_source(path: str, mtime: float) -> pd.DataFrame:
+    """mtime 은 파일이 바뀌면 캐시를 버리게 하려고 받는다."""
+    return P.read_csv(path)
+
+
 try:
     header = list(P.read_csv(source, nrows=0).columns)
 except P.PipelineError as error:
@@ -33,7 +40,17 @@ casts = {
     column: st.selectbox(f"'{column}' 타입", ["int", "float", "date", "str"], key=f"cast_{column}")
     for column in cast_targets
 }
-condition = st.text_input("조건 (비워 두면 전부)", placeholder="노선명 == '2호선'")
+filter_column = st.selectbox("걸러낼 컬럼 (고르지 않으면 전부)", ["(전부)"] + header)
+condition = ""
+if filter_column != "(전부)":
+    values = load_source(str(source), source.stat().st_mtime)[filter_column]
+    choices = sorted(values.dropna().unique().tolist(), key=str)
+    picked = st.selectbox(f"'{filter_column}' 값", choices)
+    if pd.api.types.is_numeric_dtype(values):
+        condition = f"`{filter_column}` == {picked}"
+    else:
+        condition = "`{}` == '{}'".format(filter_column, str(picked).replace("'", "\\'"))
+    st.caption(f"{filter_column} 값이 {picked} 인 행만 남깁니다.")
 table = st.text_input("테이블 이름", value=source.stem.lower())
 
 steps = []
