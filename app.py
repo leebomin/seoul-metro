@@ -1,5 +1,7 @@
 """엔드유저가 설정을 조립하고 미리 본 뒤 적재하는 화면. 변환 로직은 src/pipeline.py 그대로 쓴다."""
+import sqlite3
 import sys
+from contextlib import closing
 from pathlib import Path
 
 import pandas as pd
@@ -24,32 +26,64 @@ st.markdown(
 )
 st.title("지하철 승하차 파이프라인")
 
+DATABASE = (ROOT / "warehouse.db").as_posix()
+
+
+def loaded_tables() -> list[str]:
+    """밑줄로 시작하는 실행 이력 테이블은 원본으로 고를 일이 없어 뺀다."""
+    if not Path(DATABASE).exists():
+        return []
+    with closing(sqlite3.connect(DATABASE)) as conn:
+        return [
+            row[0]
+            for row in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE '\\_%' ESCAPE '\\'"
+                " ORDER BY name"
+            )
+        ]
+
+
 csv_files = sorted((ROOT / "data").glob("*.csv"))
-if not csv_files:
+tables = loaded_tables()
+if not csv_files and not tables:
     st.warning("data/ 폴더에 CSV 파일이 없습니다. 서울 열린데이터광장에서 내려받아 넣어 주세요.")
     st.stop()
 
 st.subheader("원본")
+kinds = (["CSV 파일"] if csv_files else []) + (["적재된 테이블"] if tables else [])
+kind = st.radio("무엇을 읽을까", kinds, horizontal=True, label_visibility="collapsed")
 top_left, top_right = st.columns(2)
-source = top_left.selectbox("원본 파일", csv_files, format_func=lambda p: p.name)
+if kind == "CSV 파일":
+    source = top_left.selectbox("원본 파일", csv_files, format_func=lambda p: p.name)
+    reading, saved_as = {"path": str(source)}, {"path": source.relative_to(ROOT).as_posix()}
+    default_name, stamp = source.stem.lower(), source.stat().st_mtime
+else:
+    source = top_left.selectbox("원본 테이블", tables)
+    reading = saved_as = {"table": source}
+    default_name, stamp = f"{source}_summary", Path(DATABASE).stat().st_mtime
+
 
 @st.cache_data(show_spinner=False)
-def load_source(path: str, mtime: float) -> pd.DataFrame:
-    """mtime 은 파일이 바뀌면 캐시를 버리게 하려고 받는다."""
-    return P.read_csv(path)
+def load_source(reading: dict, stamp: float) -> pd.DataFrame:
+    """stamp 는 원본이 바뀌면 캐시를 버리게 하려고 받는다."""
+    probe = P.Pipeline.model_validate(
+        {"name": "probe", "source": reading, "steps": [],
+         "output": {"database": DATABASE, "table": "probe"}}
+    )
+    return P.read_source(probe)
 
 
 try:
-    header = list(P.read_csv(source, nrows=0).columns)
+    header = list(load_source(reading, stamp).columns)
 except P.PipelineError as error:
     st.error(str(error))
     st.stop()
 
-table = top_right.text_input("테이블 이름", value=source.stem.lower())
+table = top_right.text_input("테이블 이름", value=default_name)
 
 st.subheader("다듬기")
 st.markdown("**남길 컬럼**")
-selected = st.pills("파일에 있는 컬럼", header, selection_mode="multi", default=header)
+selected = st.pills("원본에 있는 컬럼", header, selection_mode="multi", default=header)
 
 column_side, row_side = st.columns(2)
 with column_side:
@@ -65,7 +99,7 @@ with row_side:
     condition = ""
     picked = None
     if filter_column != "(전부)":
-        values = load_source(str(source), source.stat().st_mtime)[filter_column]
+        values = load_source(reading, stamp)[filter_column]
         choices = sorted(values.dropna().unique().tolist(), key=str)
         picked = st.selectbox(f"'{filter_column}' 값", choices)
         if pd.api.types.is_numeric_dtype(values):
@@ -73,17 +107,42 @@ with row_side:
         else:
             condition = "`{}` == '{}'".format(filter_column, str(picked).replace("'", "\\'"))
 
-def eul(word: str) -> str:
-    """앞말 받침에 따라 '을'과 '를'이 갈린다. 한글이 아니면 받침 없는 것으로 본다."""
+def batchim(word: str) -> int:
+    """앞말의 받침. 한글이 아니면 없는 것으로 본다. 0 이면 받침 없음, 8 이면 ㄹ."""
     last = word[-1]
-    batchim = "가" <= last <= "힣" and (ord(last) - 0xAC00) % 28
-    return word + ("을" if batchim else "를")
+    return (ord(last) - 0xAC00) % 28 if "가" <= last <= "힣" else 0
 
+
+def eul(word: str) -> str:
+    return word + ("을" if batchim(word) else "를")
+
+
+def ro(word: str) -> str:
+    """받침이 없거나 ㄹ 이면 '로', 나머지는 '으로'."""
+    return word + ("로" if batchim(word) in (0, 8) else "으로")
+
+
+st.subheader("묶기")
+st.caption("고르지 않으면 원본 그대로 넣는다.")
+month_side, group_side = st.columns(2)
+with month_side:
+    st.markdown("**연월 뽑기**")
+    month_from = st.selectbox("날짜 컬럼", ["(안 함)"] + selected)
+after_month = selected + (["연월"] if month_from != "(안 함)" else [])
+with group_side:
+    st.markdown("**합치기**")
+    group_by = st.multiselect("묶을 기준", after_month, placeholder="고르기")
+    group_sum = st.multiselect("합칠 컬럼", [c for c in after_month if c not in group_by],
+                               placeholder="고르기", disabled=not group_by)
 
 rows = f"{filter_column} 값이 {picked}인 행" if condition else "모든 행"
 columns = "컬럼 전부" if selected == header else "컬럼 " + ", ".join(selected)
 changed = f", {', '.join(casts)} 타입을 바꿔" if casts else ""
-st.info(f"{source.name} 에서 {eul(rows)} 골라 {eul(columns)}{changed} {table} 테이블에 넣습니다.")
+grouped = f" {ro(', '.join(group_by))} 묶어 {eul(', '.join(group_sum))} 합쳐" if group_by and group_sum else ""
+origin = f"{source.name}" if kind == "CSV 파일" else f"{source} 테이블"
+st.info(f"{origin}에서 {eul(rows)} 골라 {eul(columns)}{changed},{grouped} {table} 테이블에 넣습니다."
+        if grouped else
+        f"{origin}에서 {eul(rows)} 골라 {eul(columns)}{changed} {table} 테이블에 넣습니다.")
 
 steps = []
 if selected and selected != header:
@@ -92,20 +151,24 @@ if casts:
     steps.append({"cast": casts})
 if condition.strip():
     steps.append({"filter": condition.strip()})
+if month_from != "(안 함)":
+    steps.append({"month": {month_from: "연월"}})
+if group_by and group_sum:
+    steps.append({"group": {"by": group_by, "sum": group_sum}})
 
 config = {
     "name": table,
-    "source": {"path": source.relative_to(ROOT).as_posix()},
+    "source": saved_as,
     "steps": steps,
     "output": {"database": "warehouse.db", "table": table},
 }
 
 try:
-    pipe = P.Pipeline.model_validate(config)
+    pipe = P.Pipeline.model_validate({**config, "source": reading,
+                                      "output": {"database": DATABASE, "table": table}})
 except Exception as error:
     st.error(str(error))
     st.stop()
-pipe.source.path = str(source)
 
 problems = P.validate(pipe)
 for problem in problems:
