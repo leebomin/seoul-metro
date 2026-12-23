@@ -129,6 +129,18 @@ if buttons.button("적재", type="primary", disabled=bool(problems)):
     except P.PipelineError as error:
         st.error(str(error))
 
+history = P.run_log(pipe.output.database)
+if not history.empty:
+    st.subheader("실행 이력")
+    st.caption("언제 어떤 파일을 몇 행 넣었는지 남는다. 실패도 사유와 함께 남는다.")
+    # 테이블 컬럼은 SQL로 다루기 좋게 영문으로 두고 화면에서만 바꾼다.
+    labels = {
+        "started_at": "시각", "pipeline": "설정", "source_file": "원본 파일",
+        "target_table": "테이블", "rows": "행", "seconds": "초",
+        "status": "결과", "message": "사유",
+    }
+    st.dataframe(history.rename(columns=labels), width="stretch", hide_index=True)
+
 st.subheader("설정 파일")
 text = yaml.safe_dump(config, allow_unicode=True, sort_keys=False)
 st.code(text, language="yaml")

@@ -3,7 +3,9 @@ from __future__ import annotations
 
 import re
 import sqlite3
+import time
 from contextlib import closing
+from datetime import datetime
 from pathlib import Path
 from typing import Literal
 
@@ -203,11 +205,60 @@ def load(pipeline: Pipeline, frame: pd.DataFrame) -> int:
     return len(frame)
 
 
+RUN_LOG = "_run_log"
+
+
+def _record(pipeline: Pipeline, started: float, rows: int, status: str, message: str = "") -> None:
+    """적재와 같은 데이터베이스에 남긴다. 이력이 안 써져도 적재 자체는 끝난 것으로 둔다."""
+    try:
+        with closing(sqlite3.connect(pipeline.output.database)) as conn, conn:
+            conn.execute(
+                f'CREATE TABLE IF NOT EXISTS "{RUN_LOG}" ('
+                "started_at TEXT, pipeline TEXT, source_file TEXT, target_table TEXT, "
+                "rows INTEGER, seconds REAL, status TEXT, message TEXT)"
+            )
+            conn.execute(
+                f'INSERT INTO "{RUN_LOG}" VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+                (
+                    datetime.fromtimestamp(started).isoformat(timespec="seconds"),
+                    pipeline.name,
+                    Path(pipeline.source.path).name,
+                    pipeline.output.table,
+                    rows,
+                    round(time.time() - started, 3),
+                    status,
+                    message,
+                ),
+            )
+    except sqlite3.Error:
+        pass
+
+
+def run_log(database: str, limit: int = 10) -> pd.DataFrame:
+    """최근 실행 이력, 최신 순. 같은 초에 여러 번 돌 수 있어 시각이 아니라 입력 순서로 정렬한다."""
+    with closing(sqlite3.connect(database)) as conn:
+        exists = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (RUN_LOG,)
+        ).fetchone()
+        if not exists:
+            return pd.DataFrame()
+        return pd.read_sql(
+            f'SELECT * FROM "{RUN_LOG}" ORDER BY rowid DESC LIMIT {int(limit)}', conn
+        )
+
+
 def run(pipeline: Pipeline) -> int:
-    problems = validate(pipeline)
-    if problems:
-        raise PipelineError("\n".join(problems))
-    return load(pipeline, transform(pipeline, read_csv(pipeline.source.path)))
+    started = time.time()
+    try:
+        problems = validate(pipeline)
+        if problems:
+            raise PipelineError("\n".join(problems))
+        rows = load(pipeline, transform(pipeline, read_csv(pipeline.source.path)))
+    except PipelineError as error:
+        _record(pipeline, started, 0, "실패", str(error))
+        raise
+    _record(pipeline, started, rows, "성공")
+    return rows
 
 
 if __name__ == "__main__":

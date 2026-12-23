@@ -121,6 +121,19 @@ def main():
         else:
             raise AssertionError("컬럼 구성 차이를 잡지 못했습니다")
 
+        # 성공도 실패도 실행 이력에 남는다
+        logged = make(tmp, [{"filter": "노선명 == '2호선'"}], table="t7")
+        P.run(logged)
+        missing = make(tmp, [{"select": ["없는컬럼"]}], table="t7")
+        try:
+            P.run(missing)
+        except P.PipelineError:
+            pass
+        history = P.run_log(logged.output.database).head(2)
+        assert list(history["status"]) == ["실패", "성공"], list(history["status"])
+        assert history["rows"].iloc[0] == 0 and history["rows"].iloc[1] > 0, history["rows"].tolist()
+        assert "없는컬럼" in history["message"].iloc[0], history["message"].iloc[0]
+
         # 단계 하나에 두 가지를 적으면 설정 단계에서 막힌다
         try:
             P.Step(select=["a"], filter="a == 1")
