@@ -112,8 +112,8 @@ for problem in problems:
     st.error(problem)
 
 st.subheader("확인하고 넣기")
-left, right, _ = st.columns([1.3, 1.3, 6])
-if left.button("미리보기", disabled=bool(problems)):
+buttons = st.container(horizontal=True)
+if buttons.button("미리보기", disabled=bool(problems)):
     try:
         result = P.preview(pipe)
         if result.empty:
@@ -123,7 +123,7 @@ if left.button("미리보기", disabled=bool(problems)):
     except P.PipelineError as error:
         st.error(str(error))
 
-if right.button("적재", type="primary", disabled=bool(problems)):
+if buttons.button("적재", type="primary", disabled=bool(problems)):
     try:
         st.success(f"{P.run(pipe)}행을 {pipe.output.table} 테이블에 넣었습니다.")
     except P.PipelineError as error:
