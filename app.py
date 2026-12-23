@@ -11,6 +11,11 @@ sys.path.insert(0, str(ROOT / "src"))
 import pipeline as P  # noqa: E402
 
 st.set_page_config(page_title="지하철 승하차 파이프라인", layout="wide")
+# 이모지는 색이 정해져 있어 grayscale 로 회색을 만든다.
+st.markdown(
+    '<div style="font-size:26px;line-height:1;filter:grayscale(1);opacity:.5">🚇</div>',
+    unsafe_allow_html=True,
+)
 st.title("지하철 승하차 파이프라인")
 
 csv_files = sorted((ROOT / "data").glob("*.csv"))
@@ -35,13 +40,14 @@ except P.PipelineError as error:
     st.stop()
 
 table = top_right.text_input("테이블 이름", value=source.stem.lower())
-st.caption("파일에 있는 컬럼: " + ", ".join(header))
 
 st.subheader("다듬기")
+st.markdown("**남길 컬럼**")
+selected = st.pills("파일에 있는 컬럼", header, selection_mode="multi", default=header)
+
 column_side, row_side = st.columns(2)
 with column_side:
-    st.markdown("**남길 컬럼**")
-    selected = st.multiselect("남길 컬럼", header, default=header, label_visibility="collapsed")
+    st.markdown("**바꿀 타입**")
     cast_targets = st.multiselect("타입을 바꿀 컬럼", selected, placeholder="고르기")
     casts = {
         column: st.selectbox(f"'{column}' 타입", ["int", "float", "date", "str"], key=f"cast_{column}")
@@ -100,7 +106,7 @@ for problem in problems:
     st.error(problem)
 
 st.subheader("확인하고 넣기")
-left, right, _ = st.columns([1, 1, 6])
+left, right, _ = st.columns([1.3, 1.3, 6])
 if left.button("미리보기", disabled=bool(problems)):
     try:
         result = P.preview(pipe)
