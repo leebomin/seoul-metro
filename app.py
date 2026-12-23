@@ -18,7 +18,9 @@ if not csv_files:
     st.warning("data/ 폴더에 CSV 파일이 없습니다. 서울 열린데이터광장에서 내려받아 넣어 주세요.")
     st.stop()
 
-source = st.selectbox("원본 파일", csv_files, format_func=lambda p: p.name)
+st.subheader("원본")
+top_left, top_right = st.columns(2)
+source = top_left.selectbox("원본 파일", csv_files, format_func=lambda p: p.name)
 
 @st.cache_data(show_spinner=False)
 def load_source(path: str, mtime: float) -> pd.DataFrame:
@@ -32,26 +34,37 @@ except P.PipelineError as error:
     st.error(str(error))
     st.stop()
 
+table = top_right.text_input("테이블 이름", value=source.stem.lower())
 st.caption("파일에 있는 컬럼: " + ", ".join(header))
 
-selected = st.multiselect("남길 컬럼", header, default=header)
-cast_targets = st.multiselect("타입을 바꿀 컬럼", selected, placeholder="고르기")
-casts = {
-    column: st.selectbox(f"'{column}' 타입", ["int", "float", "date", "str"], key=f"cast_{column}")
-    for column in cast_targets
-}
-filter_column = st.selectbox("걸러낼 컬럼 (고르지 않으면 전부)", ["(전부)"] + header)
-condition = ""
-if filter_column != "(전부)":
-    values = load_source(str(source), source.stat().st_mtime)[filter_column]
-    choices = sorted(values.dropna().unique().tolist(), key=str)
-    picked = st.selectbox(f"'{filter_column}' 값", choices)
-    if pd.api.types.is_numeric_dtype(values):
-        condition = f"`{filter_column}` == {picked}"
-    else:
-        condition = "`{}` == '{}'".format(filter_column, str(picked).replace("'", "\\'"))
-    st.caption(f"{filter_column} 값이 {picked} 인 행만 남깁니다.")
-table = st.text_input("테이블 이름", value=source.stem.lower())
+st.subheader("다듬기")
+column_side, row_side = st.columns(2)
+with column_side:
+    st.markdown("**남길 컬럼**")
+    selected = st.multiselect("남길 컬럼", header, default=header, label_visibility="collapsed")
+    cast_targets = st.multiselect("타입을 바꿀 컬럼", selected, placeholder="고르기")
+    casts = {
+        column: st.selectbox(f"'{column}' 타입", ["int", "float", "date", "str"], key=f"cast_{column}")
+        for column in cast_targets
+    }
+with row_side:
+    st.markdown("**남길 행**")
+    filter_column = st.selectbox("걸러낼 컬럼", ["(전부)"] + header)
+    condition = ""
+    picked = None
+    if filter_column != "(전부)":
+        values = load_source(str(source), source.stat().st_mtime)[filter_column]
+        choices = sorted(values.dropna().unique().tolist(), key=str)
+        picked = st.selectbox(f"'{filter_column}' 값", choices)
+        if pd.api.types.is_numeric_dtype(values):
+            condition = f"`{filter_column}` == {picked}"
+        else:
+            condition = "`{}` == '{}'".format(filter_column, str(picked).replace("'", "\\'"))
+
+rows = f"{filter_column} 값이 {picked} 인 행" if condition else "모든 행"
+columns = "컬럼 전부" if selected == header else "컬럼 " + ", ".join(selected)
+changed = f", {', '.join(casts)} 타입을 바꿔" if casts else ""
+st.info(f"{source.name} 에서 {rows}을 골라 {columns}을{changed} {table} 테이블에 넣습니다.")
 
 steps = []
 if selected and selected != header:
@@ -79,14 +92,15 @@ problems = P.validate(pipe)
 for problem in problems:
     st.error(problem)
 
-left, right = st.columns(2)
+st.subheader("확인하고 넣기")
+left, right, _ = st.columns([1, 1, 6])
 if left.button("미리보기", disabled=bool(problems)):
     try:
         result = P.preview(pipe)
         if result.empty:
             st.info("조건에 맞는 행이 없습니다. 조건을 확인해 주세요.")
         else:
-            st.dataframe(result, width="stretch")
+            st.dataframe(result, width="stretch", height=420)
     except P.PipelineError as error:
         st.error(str(error))
 

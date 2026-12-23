@@ -1,0 +1,5 @@
+[theme]
+base = "light"
+primaryColor = "#1F32A8"
+baseFontSize = 17
+font = "Pretendard, sans-serif"
