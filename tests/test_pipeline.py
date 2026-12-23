@@ -15,13 +15,14 @@ CSV = """사용일자,노선명,역명,승차총승객수,하차총승객수,등
 """
 
 
-def make(tmp: Path, steps, table="t"):
+def make(tmp: Path, steps, table="t", checks=()):
     (tmp / "in.csv").write_text(CSV, encoding="cp949")
     return P.Pipeline.model_validate(
         {
             "name": "t",
             "source": {"path": str(tmp / "in.csv")},
             "steps": steps,
+            "checks": list(checks),
             "output": {"database": str(tmp / "w.db"), "table": table},
         }
     )
@@ -133,6 +134,42 @@ def main():
         assert list(history["status"]) == ["실패", "성공"], list(history["status"])
         assert history["rows"].iloc[0] == 0 and history["rows"].iloc[1] > 0, history["rows"].tolist()
         assert "없는컬럼" in history["message"].iloc[0], history["message"].iloc[0]
+
+        # 규칙에 걸리면 한 행도 넣지 않는다
+        bad = make(tmp, [], table="t8", checks=[{"rows_between": [10, 20]}])
+        try:
+            P.run(bad)
+        except P.PipelineError as e:
+            assert "행이 3개입니다" in str(e), str(e)
+        else:
+            raise AssertionError("행 수 검사가 동작하지 않았습니다")
+        with closing(sqlite3.connect(str(tmp / "w.db"))) as conn:
+            assert not conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='t8'"
+            ).fetchone(), "검사에 걸렸는데 테이블이 만들어졌습니다"
+
+        # 음수, 중복, 빈 값을 각각 잡는다
+        (tmp / "dirty.csv").write_text(
+            "사용일자,노선명,역명,승차총승객수\n"
+            "20261101,2호선,강남,-5\n"
+            "20261101,2호선,강남,\n",
+            encoding="utf-8",
+        )
+        dirty = make(tmp, [], table="t9", checks=[
+            {"min": {"승차총승객수": 0}},
+            {"unique": ["사용일자", "노선명", "역명"]},
+            {"not_null": ["승차총승객수"]},
+        ])
+        dirty.source.path = str(tmp / "dirty.csv")
+        found = P.check(dirty, P.read_csv(tmp / "dirty.csv"))
+        assert len(found) == 3, found
+        assert "작은 값이 1개" in found[0], found[0]
+        assert "1개 겹칩니다" in found[1], found[1]
+        assert "빈 값이 1개" in found[2], found[2]
+
+        # 없는 컬럼을 가리키는 검사는 그대로 알려 준다
+        ghost = make(tmp, [], table="t10", checks=[{"not_null": ["없는컬럼"]}])
+        assert "없는 컬럼" in P.check(ghost, P.read_csv(tmp / "in.csv"))[0]
 
         # 한 파일이 실패해도 나머지는 계속 적재한다
         sys.path.insert(0, str(Path(__file__).resolve().parents[1]))

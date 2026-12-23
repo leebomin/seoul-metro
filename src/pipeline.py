@@ -62,10 +62,36 @@ class Output(BaseModel):
         return value
 
 
+class Check(BaseModel):
+    """적재 전에 값이 말이 되는지 보는 규칙. 하나에 한 가지만 적는다."""
+
+    not_null: list[str] | None = None
+    unique: list[str] | None = None
+    min: dict[str, float] | None = None
+    rows_between: list[int] | None = None
+
+    @model_validator(mode="after")
+    def exactly_one(self):
+        used = [k for k in ("not_null", "unique", "min", "rows_between") if getattr(self, k) is not None]
+        if len(used) != 1:
+            raise ValueError(
+                "검사 하나에는 not_null, unique, min, rows_between 중 하나만 적습니다. "
+                f"지금 적힌 것: {used or '없음'}"
+            )
+        if self.rows_between is not None:
+            if len(self.rows_between) != 2 or self.rows_between[0] > self.rows_between[1]:
+                raise ValueError("rows_between 은 [최소, 최대] 두 숫자로 적습니다.")
+        return self
+
+    def columns_used(self) -> list[str]:
+        return list(self.not_null or self.unique or self.min or [])
+
+
 class Pipeline(BaseModel):
     name: str
     source: Source
     steps: list[Step]
+    checks: list[Check] = []
     output: Output
 
 
@@ -168,6 +194,42 @@ def transform(pipeline: Pipeline, frame: pd.DataFrame) -> pd.DataFrame:
     return frame
 
 
+def check(pipeline: Pipeline, frame: pd.DataFrame) -> list[str]:
+    """변환이 끝난 표가 규칙에 맞는지 본다. 반환값은 사람이 읽을 위반 목록."""
+    broken: list[str] = []
+    for rule in pipeline.checks:
+        missing = [c for c in rule.columns_used() if c not in frame.columns]
+        if missing:
+            broken.append(f"검사가 없는 컬럼을 가리킵니다: {', '.join(missing)}")
+            continue
+        if rule.rows_between is not None:
+            low, high = rule.rows_between
+            if not low <= len(frame) <= high:
+                broken.append(f"행이 {len(frame)}개입니다. {low}개에서 {high}개 사이를 기대했습니다.")
+        elif rule.not_null is not None:
+            for column in rule.not_null:
+                empty = int(frame[column].isna().sum())
+                if empty:
+                    broken.append(f"'{column}' 컬럼에 빈 값이 {empty}개 있습니다.")
+        elif rule.unique is not None:
+            duplicated = int(frame.duplicated(rule.unique).sum())
+            if duplicated:
+                example = frame[frame.duplicated(rule.unique, keep=False)].head(1)
+                broken.append(
+                    f"{', '.join(rule.unique)} 조합이 {duplicated}개 겹칩니다. "
+                    f"예: {example[rule.unique].to_dict('records')[0]}"
+                )
+        else:
+            for column, floor in rule.min.items():
+                below = frame[pd.to_numeric(frame[column], errors="coerce") < floor]
+                if len(below):
+                    broken.append(
+                        f"'{column}' 컬럼에 {floor}보다 작은 값이 {len(below)}개 있습니다. "
+                        f"예: {below[column].head(3).tolist()}"
+                    )
+    return broken
+
+
 def preview(pipeline: Pipeline, rows: int = 20) -> pd.DataFrame:
     """변환 결과의 앞부분만 보여 준다. 적재는 하지 않는다.
 
@@ -253,7 +315,11 @@ def run(pipeline: Pipeline) -> int:
         problems = validate(pipeline)
         if problems:
             raise PipelineError("\n".join(problems))
-        rows = load(pipeline, transform(pipeline, read_csv(pipeline.source.path)))
+        frame = transform(pipeline, read_csv(pipeline.source.path))
+        broken = check(pipeline, frame)
+        if broken:
+            raise PipelineError("검사에 걸려 넣지 않았습니다.\n" + "\n".join(broken))
+        rows = load(pipeline, frame)
     except PipelineError as error:
         _record(pipeline, started, 0, "실패", str(error))
         raise

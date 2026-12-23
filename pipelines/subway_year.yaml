@@ -7,6 +7,11 @@ steps:
       사용일자: date
       승차총승객수: int
       하차총승객수: int
+checks:
+  - not_null: [사용일자, 노선명, 역명, 승차총승객수, 하차총승객수]
+  - unique: [사용일자, 노선명, 역명]
+  - min: {승차총승객수: 0, 하차총승객수: 0}
+  - rows_between: [15000, 20000]
 output:
   database: warehouse.db
   table: subway_daily
