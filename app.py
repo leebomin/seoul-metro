@@ -49,6 +49,32 @@ if not csv_files and not tables:
     st.warning("data/ 폴더에 CSV 파일이 없습니다. 서울 열린데이터광장에서 내려받아 넣어 주세요.")
     st.stop()
 
+st.subheader("저장한 설정 실행")
+st.caption("다음 달 파일이 오면 설정과 파일만 고르면 된다. 검사 규칙도 설정 그대로 적용한다.")
+configs = sorted((ROOT / "pipelines").glob("*.yaml"))
+if configs:
+    names = [p.stem for p in configs]
+    config_side, file_side = st.columns(2)
+    chosen = config_side.selectbox("설정", configs, format_func=lambda p: p.stem,
+                                   index=names.index("subway_year") if "subway_year" in names else 0)
+    try:
+        saved = P.load_pipeline(chosen)
+        saved.output.database = DATABASE
+        if saved.source.path is not None and csv_files:
+            done = P.loaded_files(DATABASE, saved.output.table)
+            new = [i for i, p in enumerate(csv_files) if p.name not in done]
+            picked_file = file_side.selectbox("원본 파일", csv_files, format_func=lambda p: p.name,
+                                              index=new[-1] if new else len(csv_files) - 1,
+                                              key=f"run_file_{chosen.stem}")
+            saved.source.path = str(picked_file)
+        else:
+            file_side.text_input("원본", P.source_name(saved), disabled=True)
+        if st.button("이 설정으로 적재", type="primary"):
+            st.success(f"{P.run(saved)}행을 {saved.output.table} 테이블에 넣었습니다.")
+            tables = loaded_tables()
+    except Exception as error:  # 손으로 고친 YAML이 깨져 있어도 화면은 살아 있어야 한다
+        st.error(f"{chosen.name}: {error}")
+
 st.subheader("원본")
 kinds = (["CSV 파일"] if csv_files else []) + (["적재된 테이블"] if tables else [])
 kind = st.radio("무엇을 읽을까", kinds, horizontal=True, label_visibility="collapsed")
@@ -207,6 +233,15 @@ if not history.empty:
 st.subheader("설정 파일")
 text = yaml.safe_dump(config, allow_unicode=True, sort_keys=False)
 st.code(text, language="yaml")
-if st.button("pipelines/ 에 저장"):
-    (ROOT / "pipelines" / f"{table}.yaml").write_text(text, encoding="utf-8")
-    st.success(f"pipelines/{table}.yaml 로 저장했습니다. 다음 달에는 이 파일을 그대로 다시 쓰면 됩니다.")
+target = ROOT / "pipelines" / f"{table}.yaml"
+allowed = not target.exists() or st.checkbox(
+    f"{target.name} 이 이미 있습니다. 덮어씁니다. (기존 검사 규칙은 유지)", key=f"overwrite_{table}"
+)
+if st.button("pipelines/ 에 저장", disabled=not allowed):
+    try:
+        kept = P.save_config(target, config)
+    except (OSError, yaml.YAMLError) as error:
+        st.error(f"저장하지 못했습니다: {error}")
+    else:
+        note = f" 기존 검사 규칙 {kept}개를 유지했습니다." if kept else ""
+        st.success(f"pipelines/{table}.yaml 로 저장했습니다.{note}")

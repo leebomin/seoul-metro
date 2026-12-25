@@ -127,6 +127,18 @@ def load_pipeline(path: str | Path) -> Pipeline:
     return Pipeline.model_validate(raw)
 
 
+def save_config(path: str | Path, config: dict) -> int:
+    """설정을 저장한다. 화면에는 검사가 없어서, 덮어쓸 때 기존 checks 는 남긴다. 남긴 개수를 돌려준다."""
+    path = Path(path)
+    checks = []
+    if path.exists():
+        checks = (yaml.safe_load(path.read_text(encoding="utf-8")) or {}).get("checks") or []
+    if checks:
+        config = {**config, "checks": checks}
+    path.write_text(yaml.safe_dump(config, allow_unicode=True, sort_keys=False), encoding="utf-8")
+    return len(checks)
+
+
 def read_csv(path: str | Path, nrows: int | None = None) -> pd.DataFrame:
     """인코딩을 두 가지로 시도한다.
 

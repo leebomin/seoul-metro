@@ -263,6 +263,27 @@ def main():
         else:
             raise AssertionError("단계 검증이 동작하지 않았습니다")
 
+        # 덮어써도 기존 검사는 남는다
+        saved = tmp / "saved.yaml"
+        saved.write_text("name: a\nchecks:\n  - not_null: [역명]\n", encoding="utf-8")
+        assert P.save_config(saved, {"name": "b", "steps": []}) == 1
+        again = P.yaml.safe_load(saved.read_text(encoding="utf-8"))
+        assert again["name"] == "b" and again["checks"] == [{"not_null": ["역명"]}], again
+
+        # 분석: 적재 전이면 None, 평균은 날짜 수로 나눈다
+        import analysis as A
+
+        assert A.daily((tmp / "none.db").as_posix()) is None
+        rides = pd.DataFrame({
+            "사용일자": pd.to_datetime(["2026-01-30", "2026-01-31", "2026-02-01", "2026-01-30"]),
+            "노선명": "2호선", "역명": ["a", "a", "a", "b"], "승차총승객수": [10, 20, 30, 4],
+        })
+        got = A.monthly_average(rides).set_index(["연월", "역명"])["하루 평균"].to_dict()
+        assert got == {("2026-01", "a"): 15, ("2026-01", "b"): 2, ("2026-02", "a"): 30}, got
+        assert A.top_stations(rides, 1)["역명"].tolist() == ["a"]
+        assert A.weekday_weekend(rides).to_dict() == {"주말": 25, "평일": 14}
+
+
     print("모든 확인 통과")
 
 
