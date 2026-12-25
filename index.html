@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>지하철 승하차 파이프라인 데모</title>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@stlite/browser@1.16.0/build/stlite.css">
+</head>
+<body>
+  <div id="root">데모를 불러오는 중입니다. 처음에는 1분쯤 걸릴 수 있습니다.</div>
+  <script type="module">
+    import { mount } from "https://cdn.jsdelivr.net/npm/@stlite/browser@1.16.0/build/stlite.js";
+    const paths = [
+      "demo_entry.py", "app.py", "pages/분석.py",
+      "src/pipeline.py", "src/analysis.py",
+      "pipelines/subway_year.yaml", ".streamlit/config.toml",
+    ];
+    mount({
+      entrypoint: "demo_entry.py",
+      requirements: ["pydantic", "pyyaml"],
+      files: Object.fromEntries(paths.map((p) => [p, { url: "./" + p }])),
+    }, document.getElementById("root"));
+  </script>
+</body>
+</html>
