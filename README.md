@@ -50,6 +50,10 @@ streamlit run app.py
 왼쪽 메뉴의 "분석"에서 적재한 `subway_daily` 를 읽어 역별 월 하루 평균, 승차 상위 10개 역,
 평일·주말 비교를 그린다. 월 합계를 그 달의 날짜 수로 나누므로 2월이 낮게 보이지 않는다.
 
+원본 열두 달을 넣고 2호선 강남을 고른 화면이다.
+
+![분석 화면](docs/screen-analysis.jpg)
+
 ## 설정 파일
 
 `pipelines/subway_monthly.yaml`

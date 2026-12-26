@@ -38,7 +38,7 @@ with left:
     st.subheader("승차 상위 10개 역")
     top = A.top_stations(frame)
     top["역"] = top["노선명"] + " " + top["역명"]
-    st.bar_chart(top, x="역", y="하루 평균", horizontal=True, sort="-하루 평균")
+    st.bar_chart(top, x="역", y="하루 평균", horizontal=True, sort="-하루 평균", height=420)
 with right:
     st.subheader("평일과 주말")
     st.bar_chart(A.weekday_weekend(frame))
