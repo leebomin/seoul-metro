@@ -5,9 +5,21 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>지하철 승하차 파이프라인 데모</title>
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@stlite/browser@1.16.0/build/stlite.css">
+  <style>
+    /* stlite 가 #root 를 바로 덮어써서, 안내는 그 위에 따로 띄운다 */
+    #loading { position: fixed; inset: 0; z-index: 1000000; overflow: auto; background: #fff;
+               color: #31333f; font-family: sans-serif; text-align: center; padding: 24px; }
+    #loading img { max-width: min(560px, 100%); height: auto; border: 1px solid #ddd; }
+  </style>
 </head>
 <body>
-  <div id="root">데모를 불러오는 중입니다. 처음에는 1분쯤 걸릴 수 있습니다.</div>
+  <div id="loading" role="status">
+    <h2>데모를 불러오는 중입니다</h2>
+    <p>브라우저 안에서 파이썬을 켜기 때문에 30초에서 1분쯤 걸립니다.</p>
+    <p>기다리는 동안: 적재한 데이터를 보는 분석 화면입니다(원본 데이터 기준, 데모는 가상 데이터).</p>
+    <img src="docs/screen-analysis.jpg" width="665" height="965" alt="역별 월 하루 평균, 승차 상위 10개 역, 평일과 주말 차트">
+  </div>
+  <div id="root"></div>
   <script type="module">
     import { mount } from "https://cdn.jsdelivr.net/npm/@stlite/browser@1.16.0/build/stlite.js";
     const paths = [
@@ -15,11 +27,19 @@
       "src/pipeline.py", "src/analysis.py",
       "pipelines/subway_year.yaml", ".streamlit/config.toml",
     ];
+    // 앱 제목이나 오류가 그려지면 걷는다. 그 밖의 실패를 가리지 않게 3분 뒤에도 걷는다.
+    const root = document.getElementById("root");
+    const hide = () => { document.getElementById("loading")?.remove(); watcher.disconnect(); };
+    const watcher = new MutationObserver(() => {
+      if (root.querySelector('h1, [data-testid="stException"]')) hide();
+    });
+    watcher.observe(root, { childList: true, subtree: true });
+    setTimeout(hide, 180000);
     mount({
       entrypoint: "demo_entry.py",
       requirements: ["pydantic", "pyyaml"],
       files: Object.fromEntries(paths.map((p) => [p, { url: "./" + p }])),
-    }, document.getElementById("root"));
+    }, root);
   </script>
 </body>
 </html>
