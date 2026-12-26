@@ -28,6 +28,7 @@ if frame is None:
 st.caption(f"{frame['사용일자'].min():%Y-%m-%d} ~ {frame['사용일자'].max():%Y-%m-%d}")
 
 st.subheader("역별 월 하루 평균")
+st.caption("승차 인원의 월 합계를 그 달의 데이터 날짜 수로 나눈 값.")
 monthly = A.monthly_average(frame)
 monthly["역"] = monthly["노선명"] + " " + monthly["역명"]
 station = st.selectbox("노선과 역", sorted(monthly["역"].unique()))
@@ -36,9 +37,11 @@ st.line_chart(monthly[monthly["역"] == station], x="연월", y="하루 평균")
 left, right = st.columns(2)
 with left:
     st.subheader("승차 상위 10개 역")
+    st.caption("전체 기간의 하루 평균 승차 인원이 많은 순. 환승역은 노선별로 따로 센다.")
     top = A.top_stations(frame)
     top["역"] = top["노선명"] + " " + top["역명"]
     st.bar_chart(top, x="역", y="하루 평균", horizontal=True, sort="-하루 평균", height=420)
 with right:
     st.subheader("평일과 주말")
+    st.caption("날마다 모든 역의 승차 인원을 합쳐 낸 하루 평균. 평일에 낀 공휴일은 평일로 센다.")
     st.bar_chart(A.weekday_weekend(frame))
